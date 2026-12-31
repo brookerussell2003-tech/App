@@ -14,7 +14,7 @@
 <link rel="icon" href="icon.svg?v=2" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-pink-180.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gaegu:wght@400;700&family=Nunito:wght@400;600;700;800&display=swap">
-<link rel="stylesheet" href="styles.css?v=14">
+<link rel="stylesheet" href="styles.css?v=15">
 <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js" defer></script>
 </head>
 <body>
@@ -28,7 +28,7 @@
     <input id="token" type="password" autocomplete="current-password" required>
     <button class="primary" type="submit">Unlock</button>
     <p id="loginError" class="error" hidden></p>
-    <p class="muted version">Version 14</p>
+    <p class="muted version">Version 15</p>
   </form>
 </div>
 
@@ -47,14 +47,15 @@
 
     <section data-screen="month">
       <div class="tiles">
-        <div class="tile"><h3>Money in</h3><b class="num c-in" id="sIn">–</b><small>income this month</small></div>
-        <div class="tile"><h3>Spent</h3><b class="num c-spend" id="sOut">–</b><small id="sOutSub">&nbsp;</small></div>
-        <div class="tile"><h3>Saved</h3><b class="num c-save" id="sSaved">–</b><small id="sRate">&nbsp;</small></div>
-        <div class="tile"><h3>Net worth</h3><b class="num" id="sNet">–</b><small>all accounts today</small></div>
-        <div class="tile wide"><h3>Total savings</h3><b class="num c-save" id="sSavings">–</b><small>Axos and savings accounts today</small></div>
-        <div class="tile"><h3>Paid to cards</h3><b class="num" id="sCards">–</b><small>bills paid, already in Spent</small></div>
-        <div class="tile"><h3>Cards owed</h3><b class="num c-spend" id="sOwed">–</b><small>current card balances</small></div>
+        <button class="tile" data-open="in"><h3>Money in</h3><b class="num c-in" id="sIn">–</b><small>income this month</small></button>
+        <button class="tile" data-open="spent"><h3>Spent</h3><b class="num c-spend" id="sOut">–</b><small id="sOutSub">&nbsp;</small></button>
+        <button class="tile" data-open="saved"><h3>Saved</h3><b class="num c-save" id="sSaved">–</b><small id="sRate">&nbsp;</small></button>
+        <button class="tile" data-open="accounts"><h3>Net worth</h3><b class="num" id="sNet">–</b><small>all accounts today</small></button>
+        <button class="tile wide" data-open="accounts"><h3>Total savings</h3><b class="num c-save" id="sSavings">–</b><small>Axos and savings accounts today</small></button>
+        <button class="tile" data-open="cards"><h3>Paid to cards</h3><b class="num" id="sCards">–</b><small>bills paid, already in Spent</small></button>
+        <button class="tile" data-open="accounts"><h3>Cards owed</h3><b class="num c-spend" id="sOwed">–</b><small>current card balances</small></button>
       </div>
+      <p class="muted hint center">Tap any box or category to see what's in it.</p>
       <div class="card">
         <div class="row"><h2>Spending by category</h2><button class="link" id="editLimits">Set limits</button></div>
         <div id="cats" class="cats"></div>
@@ -75,6 +76,7 @@
     </section>
 
     <section data-screen="activity" hidden>
+      <div id="filterBar" class="filterbar" hidden><div><b id="filterTitle"></b><small id="filterSum"></small></div><button id="clearFilter" class="link">Show all</button></div>
       <input id="search" type="search" placeholder="Search this month" aria-label="Search this month">
       <p class="muted hint">Moves between your own linked accounts are hidden and never counted. Tap any transaction to stop or start counting it.</p>
       <div class="card flush"><ul id="txList" class="tx"></ul></div>
@@ -89,6 +91,6 @@
   </nav>
 </div>
 <div id="toast" class="toast" hidden></div>
-<script src="app.js?v=14"></script>
+<script src="app.js?v=15"></script>
 </body>
 </html>

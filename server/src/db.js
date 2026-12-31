@@ -46,6 +46,8 @@ export async function openDb(url = ":memory:", authToken) {
   // Added after the first release; older databases get the column here. NULL = decide automatically.
   try { await client.execute("ALTER TABLE transactions ADD COLUMN counted INTEGER"); } catch { /* already there */ }
   try { await client.execute("ALTER TABLE accounts ADD COLUMN is_savings INTEGER"); } catch { /* already there */ }
+  // Plaid's error code from the last sync (e.g. ITEM_LOGIN_REQUIRED), cleared when a sync works.
+  try { await client.execute("ALTER TABLE items ADD COLUMN sync_error TEXT"); } catch { /* already there */ }
   const plain = (row) => (row ? { ...row } : undefined);
   return {
     prepare: (sql) => ({

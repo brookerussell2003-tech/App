@@ -252,3 +252,40 @@ test("nicotine purchases show as \"Purchase\" and still count as spending", asyn
   assert.equal(displayName({ name: "TRADER JOE'S #552", merchant: "Trader Joe's" }), "Trader Joe's");
   assert.equal(displayName({ name: "ZYNGA GAMES", merchant: null }), "ZYNGA GAMES");
 });
+
+test("tapping a category can list its purchases: each transaction says which category row it counts under", async (t) => {
+  const { server, call } = await start(); t.after(() => server.close());
+  await call("/api/exchange", { method: "POST", body: JSON.stringify({ publicToken: "p", institution: "Chase" }) });
+  const { transactions } = (await call(`/api/transactions?month=${month}`)).body;
+  const byId = Object.fromEntries(transactions.map((x) => [x.id, x.bucket]));
+  assert.equal(byId.t2, "FOOD_AND_DRINK");
+  assert.equal(byId.t3, "RENT_AND_UTILITIES");
+  assert.equal(byId.t1, null); // income isn't a spending category
+  assert.equal(byId.t4, null); // card payment isn't either
+  const summary = (await call(`/api/summary?month=${month}`)).body;
+  for (const c of summary.categories) {
+    const sum = transactions.filter((x) => x.bucket === c.category).reduce((n, x) => n + x.amount, 0);
+    assert.equal(Math.round(sum * 100) / 100, c.spent);
+  }
+});
+
+test("a bank that needs signing in again is flagged, can be reconnected in place, and clears once it syncs", async (t) => {
+  const { plaid, server, call } = await start(); t.after(() => server.close());
+  await call("/api/exchange", { method: "POST", body: JSON.stringify({ publicToken: "p", institution: "Chase" }) });
+  const realSync = plaid.transactionsSync;
+  plaid.transactionsSync = async () => { throw Object.assign(new Error("400"), { response: { data: { error_code: "ITEM_LOGIN_REQUIRED" } } }); };
+  const r = await call("/api/sync", { method: "POST" });
+  assert.equal(r.body.results[0].error, "ITEM_LOGIN_REQUIRED");
+  assert.equal((await call("/api/accounts")).body.banks[0].sync_error, "ITEM_LOGIN_REQUIRED");
+
+  const lt = await call("/api/link-token", { method: "POST", body: JSON.stringify({ itemId: "item1" }) });
+  assert.equal(lt.status, 200);
+  const req = plaid.calls.filter((c) => c[0] === "link").at(-1)[1];
+  assert.equal(req.access_token, "access-sandbox-secret"); // update mode, not a new link
+  assert.equal(req.products, undefined);
+  assert.equal((await call("/api/link-token", { method: "POST", body: JSON.stringify({ itemId: "nope" }) })).status, 404);
+
+  plaid.transactionsSync = realSync;
+  await call("/api/sync", { method: "POST" });
+  assert.equal((await call("/api/accounts")).body.banks[0].sync_error, null);
+});

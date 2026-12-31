@@ -41,15 +41,18 @@ export function makeApp({ db, plaid, sealer, appToken, plaidEnv = "sandbox" }) {
     return new Set(items.filter((i) => { try { return sealer.open(i.access_token).startsWith("access-sandbox"); } catch { return false; } }).map((i) => i.id));
   };
 
-  app.post("/api/link-token", wrap(async (_req, res) => {
-    const { data } = await plaid.linkTokenCreate({
-      user: { client_user_id: "owner" },
-      client_name: "Money Book",
-      products: [Products.Transactions],
-      transactions: { days_requested: 730 },
-      country_codes: [CountryCode.Us],
-      language: "en",
-    });
+  // With an itemId, opens Plaid's "update mode" so you can sign back in to a bank that needs it.
+  // That fixes the existing link instead of making a new one (new links use up the Plaid plan's slots).
+  app.post("/api/link-token", wrap(async (req, res) => {
+    const itemId = req.body?.itemId;
+    const base = { user: { client_user_id: "owner" }, client_name: "Money Book", country_codes: [CountryCode.Us], language: "en" };
+    if (itemId != null) {
+      const item = await db.prepare("SELECT access_token FROM items WHERE id = ?").get(String(itemId));
+      if (!item) return res.status(404).json({ error: "No bank with that id" });
+      const { data } = await plaid.linkTokenCreate({ ...base, access_token: sealer.open(item.access_token) });
+      return res.json({ linkToken: data.link_token });
+    }
+    const { data } = await plaid.linkTokenCreate({ ...base, products: [Products.Transactions], transactions: { days_requested: 730 } });
     res.json({ linkToken: data.link_token });
   }));
 
@@ -67,7 +70,7 @@ export function makeApp({ db, plaid, sealer, appToken, plaidEnv = "sandbox" }) {
 
   app.get("/api/accounts", wrap(async (_req, res) => {
     const test = await testItems();
-    const banks = (await db.prepare("SELECT id, institution, synced_at FROM items ORDER BY created_at").all()).map((b) => ({ ...b, test: test.has(b.id) }));
+    const banks = (await db.prepare("SELECT id, institution, synced_at, sync_error FROM items ORDER BY created_at").all()).map((b) => ({ ...b, test: test.has(b.id) }));
     const accounts = (await db.prepare(`
       SELECT a.id, a.item_id, a.name, a.mask, a.type, a.subtype, a.current, a.available, a.currency, a.is_savings, i.institution
       FROM accounts a JOIN items i ON i.id = a.item_id ORDER BY a.type, a.name`).all())
@@ -116,6 +119,8 @@ export function makeApp({ db, plaid, sealer, appToken, plaidEnv = "sandbox" }) {
       id: r.id, date: r.date, name: displayName(r), merchant: null, amount: r.amount, category: r.category, account: r.account,
       pending: !!r.pending, label: CATEGORY_LABELS[r.category] ?? r.category ?? "Other",
       kind: r.kind, counted: COUNTED_KINDS.has(r.kind), why: KIND_LABELS[r.kind], override: r.counted ?? null,
+      // The "Spending by category" row this counts under, so tapping a category can list its purchases.
+      bucket: ["spending", "refund", "investing"].includes(r.kind) ? (r.kind === "investing" ? "INVESTING" : r.category ?? "OTHER") : null,
       internal: r.internal,
     })) });
   }));
