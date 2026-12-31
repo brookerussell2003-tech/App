@@ -14,7 +14,7 @@
 <link rel="icon" href="icon.svg?v=2" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-pink-180.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gaegu:wght@400;700&family=Nunito:wght@400;600;700;800&display=swap">
-<link rel="stylesheet" href="styles.css?v=15">
+<link rel="stylesheet" href="styles.css?v=16">
 <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js" defer></script>
 </head>
 <body>
@@ -28,7 +28,7 @@
     <input id="token" type="password" autocomplete="current-password" required>
     <button class="primary" type="submit">Unlock</button>
     <p id="loginError" class="error" hidden></p>
-    <p class="muted version">Version 15</p>
+    <p class="muted version">Version 16</p>
   </form>
 </div>
 
@@ -59,6 +59,13 @@
       <div class="card">
         <div class="row"><h2>Spending by category</h2><button class="link" id="editLimits">Set limits</button></div>
         <div id="cats" class="cats"></div>
+      </div>
+      <div class="card" id="alertCard">
+        <div class="row"><h2>Spending alert</h2><span id="alertState" class="pill"></span></div>
+        <label class="alertline" for="alertLimit">Tell me when I spend over <span class="money-in">$<input id="alertLimit" inputmode="decimal" aria-label="Monthly spending alert amount"></span> in a month</label>
+        <p id="alertOver" class="banknote" hidden></p>
+        <button class="primary" id="alertOn" hidden>Turn on phone alerts</button>
+        <p id="alertHelp" class="muted small" hidden></p>
       </div>
       <div class="card">
         <h2>Last 6 months</h2>
@@ -91,6 +98,6 @@
   </nav>
 </div>
 <div id="toast" class="toast" hidden></div>
-<script src="app.js?v=15"></script>
+<script src="app.js?v=16"></script>
 </body>
 </html>

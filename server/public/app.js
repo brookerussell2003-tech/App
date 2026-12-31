@@ -108,7 +108,55 @@
       }).join("");
     }
     renderTrend(s.trend);
+    renderAlert(s.spent);
   }
+
+  /* ---------- spending alert ---------- */
+  // Phone alerts need the app opened from its home-screen icon (iPhone, iOS 16.4 or newer).
+  let alertInfo = null;
+  const b64 = (s) => Uint8Array.from(atob((s + "=".repeat((4 - (s.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+  const pushReady = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+
+  async function renderAlert(spent) {
+    try { alertInfo ??= await api("/api/alerts"); } catch { return; }
+    const input = $("#alertLimit");
+    if (document.activeElement !== input) input.value = alertInfo.limit || "";
+    const limit = alertInfo.limit;
+    const subscribed = pushReady() && Notification.permission === "granted" && !!(await navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()).catch(() => null));
+    $("#alertState").textContent = !limit ? "Off" : subscribed ? "✓ On" : "Not on this phone yet";
+    $("#alertState").classList.toggle("on", !!limit && subscribed);
+    const thisMonthView = month === thisMonth();
+    $("#alertOver").hidden = !(limit && spent > limit);
+    $("#alertOver").textContent = `${thisMonthView ? "You're" : "You were"} ${money(spent - limit)} over your ${money(limit)} limit${thisMonthView ? " this month" : ""}.`;
+    $("#alertOn").hidden = subscribed || !limit;
+    const help = !pushReady() || (isIOS && !standalone)
+      ? "To get alerts, open Money Book from its icon on your home screen, then tap the button here."
+      : Notification.permission === "denied" ? "Notifications are blocked. Turn them on in Settings → Notifications → Money Book." : "";
+    $("#alertHelp").textContent = help; $("#alertHelp").hidden = !help;
+    if (help && (!pushReady() || (isIOS && !standalone))) $("#alertOn").hidden = true;
+  }
+  $("#alertLimit").addEventListener("change", async () => {
+    const limit = Math.max(0, Number($("#alertLimit").value.replace(/[$,\s]/g, "")) || 0);
+    try { await api("/api/alerts", { method: "PUT", body: { limit } }); alertInfo = null; toast(limit ? `Alert set at ${money(limit)}` : "Spending alert off"); }
+    catch (err) { if (err.message !== "locked") notice(err.message); }
+    load();
+  });
+  $("#alertOn").onclick = async () => {
+    const btn = $("#alertOn"); btn.disabled = true;
+    try {
+      // Must be asked right from the tap, or iPhone won't show the permission prompt.
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") { notice("Alerts need notification permission. You can turn it on in Settings → Notifications → Money Book."); return; }
+      const reg = await navigator.serviceWorker.ready;
+      const sub = (await reg.pushManager.getSubscription()) ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(alertInfo.publicKey) });
+      await api("/api/alerts/subscribe", { method: "POST", body: { subscription: sub.toJSON() }, timeout: 60000 });
+      toast("Alerts are on");
+    } catch (err) { if (err.message !== "locked") notice(`Couldn't turn on alerts: ${err.message}`); }
+    finally { btn.disabled = false; alertInfo = null; load(); }
+  };
   /* ---------- tap a box or category to see what's behind it ---------- */
   const SPEND_KINDS = ["spending", "refund", "investing"];
   const TILE_FILTERS = {

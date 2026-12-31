@@ -15,7 +15,8 @@
 const TRANSFER_CATEGORIES = new Set(["TRANSFER_IN", "TRANSFER_OUT"]);
 const CARD_PAYMENT = /payment|autopay|auto pay|thank you|epay|pymt|online pmt|card ?services|credit ?card/i;
 const ACORNS = /acorns/i;
-const FIDELITY = /fidelity|fid bkg/i;
+// Fidelity shows up under its own name or its brokerage/clearing names (FID BKG SVC, FMR, National Financial Services).
+const FIDELITY = /fidelity|fid bkg|\bfmr\b|national financial/i;
 const PEOPLE = /zelle|venmo|cash ?app|square cash|paypal|apple cash/i;
 // Transfers in that are your own money coming back, not someone paying you.
 const OWN_MONEY_IN = new Set(["TRANSFER_IN_SAVINGS", "TRANSFER_IN_INVESTMENT_AND_RETIREMENT_FUNDS", "TRANSFER_IN_CASH_ADVANCES_AND_LOANS"]);
