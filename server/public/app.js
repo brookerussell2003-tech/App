@@ -10,17 +10,19 @@
   let token = null;
   try { token = localStorage.getItem("moneybook-token"); } catch {}
   let month = thisMonth(), screen = "month", editing = false, confirmRemove = null, txCache = [], showInternal = false;
+  // Set when you tap a box or category on the Month tab: Activity then lists only what's behind it.
+  let filter = null;
 
   function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => (t.hidden = true), 2600); }
   function notice(msg) { $("#notice").textContent = msg ?? ""; $("#notice").hidden = !msg; }
 
-  async function api(path, { method = "GET", body } = {}) {
+  async function api(path, { method = "GET", body, timeout = 30000 } = {}) {
     let res;
     try {
       res = await fetch(path, {
         method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout?.(30000),
+        signal: AbortSignal.timeout?.(timeout),
       });
     } catch (err) {
       throw new Error(err.name === "TimeoutError" ? "The server took too long to answer. Try again in a minute." : "Couldn't reach the server. Check your internet connection.");
@@ -49,12 +51,12 @@
       return;
     } finally { btn.disabled = false; btn.textContent = "Unlock"; }
     try { localStorage.setItem("moneybook-token", token); } catch {}
-    $("#token").value = ""; $("#login").hidden = true; $("#app").hidden = false; load();
+    $("#token").value = ""; $("#login").hidden = true; $("#app").hidden = false; load(); autoSync();
   });
 
   /* ---------- screens ---------- */
   const TITLES = { month: "Month", accounts: "Accounts", activity: "Activity" };
-  document.querySelectorAll(".tabbar button").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
+  document.querySelectorAll(".tabbar button").forEach((b) => b.addEventListener("click", () => { filter = null; show(b.dataset.tab); }));
   function show(name) {
     screen = name;
     document.querySelectorAll(".tabbar button").forEach((b) => (b.dataset.tab === name ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
@@ -101,11 +103,34 @@
           ? `<input inputmode="decimal" data-cat="${esc(c.category)}" value="${c.limit ?? ""}" placeholder="no limit" aria-label="Monthly limit for ${esc(c.label)}">`
           : `<span class="num">${money(c.spent)}${c.limit ? ` <small>/ ${money(c.limit)}</small>` : ""}</span>`;
         const note = c.limit && !editing ? `<small>${pct > 1 ? money(c.spent - c.limit) + " over" : money(c.limit - c.spent) + " left"}</small>` : "";
-        return `<div class="cat"><span>${esc(c.label)} ${note}</span>${right}<div class="bar"><i class="${cls}" style="width:${w}%"></i></div></div>`;
+        const open = editing ? "" : ` data-cat-open="${esc(c.category)}" data-label="${esc(c.label)}" role="button" tabindex="0"`;
+        return `<div class="cat"${open}><span>${esc(c.label)} ${note}</span>${right}<div class="bar"><i class="${cls}" style="width:${w}%"></i></div></div>`;
       }).join("");
     }
     renderTrend(s.trend);
   }
+  /* ---------- tap a box or category to see what's behind it ---------- */
+  const SPEND_KINDS = ["spending", "refund", "investing"];
+  const TILE_FILTERS = {
+    in: { title: "Money in", test: (t) => t.kind === "income" || t.kind === "received", sign: -1 },
+    spent: { title: "Spent", test: (t) => SPEND_KINDS.includes(t.kind), sign: 1 },
+    saved: { title: "Money in and spent", test: (t) => t.counted, sign: -1 },
+    cards: { title: "Paid to cards", test: (t) => t.kind === "card_payment", sign: 1, internal: true },
+  };
+  function openFilter(f) { filter = f; showInternal = false; $("#search").value = ""; show("activity"); window.scrollTo(0, 0); }
+  document.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => {
+    const k = b.dataset.open;
+    if (k === "accounts") { filter = null; show("accounts"); }
+    else openFilter(TILE_FILTERS[k]);
+  }));
+  $("#cats").addEventListener("click", (e) => {
+    if (editing) return;
+    const c = e.target.closest("[data-cat-open]");
+    if (c) openFilter({ title: c.dataset.label, test: (t) => t.bucket === c.dataset.catOpen, sign: 1 });
+  });
+  $("#cats").addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.closest("[data-cat-open]")?.click(); });
+  $("#clearFilter").onclick = () => { filter = null; renderTx(); };
+
   $("#editLimits").onclick = async () => {
     if (editing) {
       const inputs = [...document.querySelectorAll("#cats input")];
@@ -139,6 +164,8 @@
     }
     $("#banks").innerHTML = banks.map((b) => `
       <div class="card">
+        ${b.sync_error && !b.test ? `<p class="banknote">${b.sync_error === "ITEM_LOGIN_REQUIRED" || b.sync_error === "PENDING_EXPIRATION" ? "This bank wants you to sign in again before it shares new transactions." : `This bank stopped updating (${esc(b.sync_error)}). Signing in again usually fixes it.`}</p>
+        <button class="primary" data-reconnect="${esc(b.id)}">Reconnect ${esc(b.institution ?? "bank")}</button>` : ""}
         ${b.test ? `<p class="why" style="margin:0 0 8px">Test bank with fake data from Plaid's test mode. It isn't counted in your numbers. Unlink it to clear it out.</p>` : ""}
         <div class="row"><h2>${esc(b.institution ?? "Bank")}${b.test ? " (test)" : ""}</h2><small class="muted">${b.synced_at ? "Synced " + new Date(b.synced_at.replace(" ", "T") + "Z").toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "Not synced"}</small></div>
         ${accounts.filter((a) => a.item_id === b.id).map((a) => {
@@ -151,6 +178,11 @@
       </div>`).join("");
   }
   $("#banks").addEventListener("click", async (e) => {
+    const rc = e.target.closest("[data-reconnect]");
+    if (rc) return openPlaid(rc, { itemId: rc.dataset.reconnect }, async () => {
+      await api("/api/sync", { method: "POST", timeout: 120000 });
+      toast("Reconnected and up to date");
+    });
     const sv = e.target.closest("[data-savings]");
     if (sv) {
       try { await api(`/api/accounts/${encodeURIComponent(sv.dataset.savings)}`, { method: "PUT", body: { savings: sv.dataset.on !== "1" } }); }
@@ -166,39 +198,65 @@
   });
 
   // Plaid's own sign-in screen opens on top of the app. Your bank password goes to Plaid, never to this app.
-  $("#linkBank").onclick = async () => {
-    const btn = $("#linkBank");
+  // With an itemId it signs you back in to a bank you already linked (no new link, no extra Plaid slot).
+  async function openPlaid(btn, body, onDone) {
+    const label = btn.textContent;
+    const reset = () => { btn.disabled = false; btn.textContent = label; };
     if (!window.Plaid) { notice("Plaid didn't load. Check your connection and reload the page."); return; }
     btn.disabled = true; btn.textContent = "Opening Plaid…"; notice(null);
     try {
-      const { linkToken } = await api("/api/link-token", { method: "POST" });
+      const { linkToken } = await api("/api/link-token", { method: "POST", body });
       const handler = window.Plaid.create({
         token: linkToken,
         onSuccess: async (publicToken, meta) => {
           btn.textContent = "Pulling in your transactions…";
-          try {
-            const r = await api("/api/exchange", { method: "POST", body: { publicToken, institution: meta.institution?.name } });
-            toast(`Linked ${meta.institution?.name ?? "your bank"}: ${r.added} transactions`);
-          } catch (err) { notice(err.message); }
-          btn.disabled = false; btn.textContent = "Link a bank or card"; load();
+          try { await onDone(publicToken, meta); } catch (err) { if (err.message !== "locked") notice(err.message); }
+          reset(); load();
         },
         onExit: (err) => {
-          btn.disabled = false; btn.textContent = "Link a bank or card";
+          reset();
           if (err) notice(err.display_message || err.error_message || "Plaid closed with an error.");
         },
       });
       handler.open();
     } catch (err) {
-      btn.disabled = false; btn.textContent = "Link a bank or card";
+      reset();
       if (err.message !== "locked") notice(err.message);
     }
-  };
+  }
+  $("#linkBank").onclick = () => openPlaid($("#linkBank"), {}, async (publicToken, meta) => {
+    const r = await api("/api/exchange", { method: "POST", body: { publicToken, institution: meta.institution?.name }, timeout: 120000 });
+    toast(`Linked ${meta.institution?.name ?? "your bank"}: ${r.added} transactions`);
+  });
+
+  // Fresh numbers without visiting Accounts: when the app opens (or comes back on screen) and the
+  // last sync is over an hour old, check the banks in the background and redraw when done.
+  let syncing = false, lastTry = 0;
+  async function autoSync() {
+    if (!token || syncing || Date.now() - lastTry < 10 * 60 * 1000) return;
+    syncing = true; lastTry = Date.now();
+    try {
+      const { banks } = await api("/api/accounts");
+      const real = banks.filter((b) => !b.test);
+      const stale = real.some((b) => !b.synced_at || Date.now() - Date.parse(b.synced_at.replace(" ", "T") + "Z") > 60 * 60 * 1000);
+      if (!stale) return;
+      const { results } = await api("/api/sync", { method: "POST", timeout: 120000 });
+      const failed = results.filter((r) => r.error && real.some((b) => b.id === r.item));
+      const added = results.reduce((n, r) => n + (r.added ?? 0), 0);
+      if (failed.length) notice(`${failed.map((f) => f.institution ?? "A bank").join(", ")} needs you to sign in again. Open Accounts and tap Reconnect.`);
+      else if (added) toast(`${added} new transaction${added === 1 ? "" : "s"}`);
+      load();
+    } catch { /* quiet: the numbers already on screen still work */ }
+    finally { syncing = false; }
+  }
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") autoSync(); });
+
   $("#syncNow").onclick = async () => {
     const btn = $("#syncNow"); btn.disabled = true; btn.textContent = "Checking your banks…";
     try {
-      const { results } = await api("/api/sync", { method: "POST" });
+      const { results } = await api("/api/sync", { method: "POST", timeout: 120000 });
       const failed = results.filter((r) => r.error);
-      if (failed.length) notice(`${failed.map((f) => f.institution ?? "A bank").join(", ")} needs attention: ${failed[0].error}`);
+      if (failed.length) notice(`${failed.map((f) => f.institution ?? "A bank").join(", ")} needs you to sign in again. Tap Reconnect below.`);
       else toast(`Up to date: ${results.reduce((n, r) => n + (r.added ?? 0), 0)} new`);
     } catch (err) { notice(err.message); }
     btn.disabled = false; btn.textContent = "Sync now"; load();
@@ -208,10 +266,17 @@
   $("#search").addEventListener("input", renderTx);
   function renderTx() {
     const q = $("#search").value.trim().toLowerCase();
-    const matches = txCache.filter((t) => !q || `${t.merchant ?? ""} ${t.name} ${t.label}`.toLowerCase().includes(q));
+    const inFilter = filter ? txCache.filter(filter.test) : txCache;
+    $("#filterBar").hidden = !filter;
+    if (filter) {
+      const total = inFilter.reduce((n, t) => n + t.amount * filter.sign, 0);
+      $("#filterTitle").textContent = filter.title;
+      $("#filterSum").textContent = `${money(total, true)} · ${inFilter.length} transaction${inFilter.length === 1 ? "" : "s"} in ${monthName(month)}`;
+    }
+    const matches = inFilter.filter((t) => !q || `${t.merchant ?? ""} ${t.name} ${t.label}`.toLowerCase().includes(q));
     // Money moving between your own linked accounts is hidden unless you ask to see it.
-    const hidden = matches.filter((t) => t.internal).length;
-    const rows = showInternal ? matches : matches.filter((t) => !t.internal);
+    const hidden = filter ? 0 : matches.filter((t) => t.internal).length;
+    const rows = showInternal || filter?.internal ? matches : matches.filter((t) => !t.internal);
     $("#showInternal").hidden = !hidden;
     $("#showInternal").textContent = showInternal ? "Hide moves between your accounts" : `Show ${hidden} move${hidden === 1 ? "" : "s"} between your accounts`;
     $("#txList").innerHTML = rows.length ? rows.map((t) => {
@@ -235,5 +300,5 @@
     load();
   });
 
-  if (token) { $("#app").hidden = false; load(); } else lock();
+  if (token) { $("#app").hidden = false; load(); autoSync(); } else lock();
 })();

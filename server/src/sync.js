@@ -34,7 +34,7 @@ export async function syncItem({ db, plaid, sealer }, item) {
     cursor = data.next_cursor;
     if (!data.has_more) break;
   }
-  await db.prepare("UPDATE items SET cursor = ?, synced_at = datetime('now') WHERE id = ?").run(cursor ?? null, item.id);
+  await db.prepare("UPDATE items SET cursor = ?, synced_at = datetime('now'), sync_error = NULL WHERE id = ?").run(cursor ?? null, item.id);
   return { added, modified, removed };
 }
 
@@ -46,7 +46,9 @@ export async function syncAll(deps) {
       results.push({ item: item.id, institution: item.institution, ...(await syncItem(deps, item)) });
     } catch (err) {
       // A bank that needs the user to log in again (ITEM_LOGIN_REQUIRED) should not block the others.
-      results.push({ item: item.id, institution: item.institution, error: err.response?.data?.error_code ?? err.message });
+      const error = err.response?.data?.error_code ?? err.message;
+      await deps.db.prepare("UPDATE items SET sync_error = ? WHERE id = ?").run(String(error).slice(0, 100), item.id).catch(() => {});
+      results.push({ item: item.id, institution: item.institution, error });
     }
   }
   return results;
