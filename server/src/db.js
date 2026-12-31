@@ -38,6 +38,15 @@ export async function openDb(url = ":memory:", authToken) {
       pending INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS tx_date ON transactions(date);
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT
+    );
+    CREATE TABLE IF NOT EXISTS push_subs (
+      endpoint TEXT PRIMARY KEY,            -- where to send phone alerts (one per phone)
+      keys TEXT NOT NULL,                   -- JSON { p256dh, auth } from the browser
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
     CREATE TABLE IF NOT EXISTS budgets (
       category TEXT PRIMARY KEY,
       monthly_limit REAL NOT NULL
@@ -48,6 +57,8 @@ export async function openDb(url = ":memory:", authToken) {
   try { await client.execute("ALTER TABLE accounts ADD COLUMN is_savings INTEGER"); } catch { /* already there */ }
   // Plaid's error code from the last sync (e.g. ITEM_LOGIN_REQUIRED), cleared when a sync works.
   try { await client.execute("ALTER TABLE items ADD COLUMN sync_error TEXT"); } catch { /* already there */ }
+  // The address Plaid calls when this bank has new transactions (set automatically).
+  try { await client.execute("ALTER TABLE items ADD COLUMN webhook TEXT"); } catch { /* already there */ }
   const plain = (row) => (row ? { ...row } : undefined);
   return {
     prepare: (sql) => ({

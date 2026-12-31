@@ -117,4 +117,10 @@ button.tile{box-shadow:var(--shadow)}
 .filterbar b{font:700 1.3rem var(--display)}
 .filterbar small{display:block;color:var(--muted);font-size:.8rem}
 .banknote{margin:0;padding:10px;border:1.5px dashed var(--warn);border-radius:6px;font-size:.9rem}
+.pill{font:700 .95rem var(--display);color:var(--muted)}
+.pill.on{color:var(--in)}
+.alertline{font-weight:600}
+.money-in{white-space:nowrap}
+.money-in input{display:inline-block;width:5.5em;padding:4px 8px;margin:0 2px;text-align:right;font-weight:800}
+.small{font-size:.85rem;margin:0}
 @media (prefers-reduced-motion:reduce){.tile,.tile:nth-child(even),.toast{transform:none}.toast{transform:translateX(-50%)}}

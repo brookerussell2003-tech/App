@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { makeApp } from "../src/app.js";
 import { openDb } from "../src/db.js";
 import { makeSealer } from "../src/crypto.js";
+import { classifyAll as classifyAllTop } from "../src/summary.js";
 
 const month = new Date().toISOString().slice(0, 7);
 const d = (day) => `${month}-${String(day).padStart(2, "0")}`;
@@ -41,19 +42,27 @@ function fakePlaid() {
     ] } }),
     transactionsSync: async (req) => (calls.push(["sync", req.cursor]), { data: pages[req.cursor === "c1" ? 1 : 0] }),
     itemRemove: async () => ({ data: {} }),
+    itemWebhookUpdate: async (req) => (calls.push(["webhook", req]), { data: {} }),
   };
+}
+
+// Stands in for web-push: records what would be sent to the phone.
+function fakePush() {
+  const sent = [];
+  return { sent, generateVAPIDKeys: () => ({ publicKey: "pub", privateKey: "priv" }), sendNotification: async (sub, body) => { sent.push({ endpoint: sub.endpoint, ...JSON.parse(body) }); } };
 }
 
 async function start() {
   const db = await openDb();
   const plaid = fakePlaid();
-  const app = makeApp({ db, plaid, sealer: makeSealer(randomBytes(32).toString("base64")), appToken: "test-token" });
+  const push = fakePush();
+  const app = makeApp({ db, plaid, push, sealer: makeSealer(randomBytes(32).toString("base64")), appToken: "test-token" });
   const server = app.listen(0);
   await new Promise((r) => server.once("listening", r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = (path, opts = {}) => fetch(base + path, { ...opts, headers: { authorization: "Bearer test-token", "content-type": "application/json", ...opts.headers } })
     .then(async (r) => ({ status: r.status, body: await r.json() }));
-  return { db, plaid, server, call, base };
+  return { db, plaid, push, server, call, base };
 }
 
 test("rejects requests without the app token", async (t) => {
@@ -288,4 +297,48 @@ test("a bank that needs signing in again is flagged, can be reconnected in place
   plaid.transactionsSync = realSync;
   await call("/api/sync", { method: "POST" });
   assert.equal((await call("/api/accounts")).body.banks[0].sync_error, null);
+});
+
+test("phone alert once spending passes the limit ($300 by default), once per month, triggered by Plaid's webhook", async (t) => {
+  const { db, plaid, push, server, call, base } = await start(); t.after(() => server.close());
+  await call("/api/exchange", { method: "POST", body: JSON.stringify({ publicToken: "p", institution: "Chase" }) }); // $1,482 spent
+  const a = (await call("/api/alerts")).body;
+  assert.equal(a.limit, 300);
+  assert.equal(a.publicKey, "pub");
+
+  // Raise the limit above this month's spending, then turn alerts on: just the "alerts are on" note.
+  await call("/api/alerts", { method: "PUT", body: JSON.stringify({ limit: 2000 }) });
+  const sub = { endpoint: "https://web.push.apple.com/abc", keys: { p256dh: "k", auth: "a" } };
+  assert.equal((await call("/api/alerts/subscribe", { method: "POST", body: JSON.stringify({ subscription: sub }) })).status, 200);
+  assert.equal(push.sent.length, 1);
+  assert.match(push.sent[0].body, /Alerts are on/);
+  // Turning alerts on points the bank at our webhook address.
+  const hook = plaid.calls.find((c) => c[0] === "webhook")[1].webhook;
+  assert.match(hook, /\/api\/hooks\/plaid\/[0-9a-f]{32}$/);
+  const hookPath = new URL(hook).pathname;
+
+  // A wrong key is turned away.
+  assert.equal((await fetch(base + "/api/hooks/plaid/nope", { method: "POST" })).status, 404);
+
+  // Back to $300: the webhook (no app password) syncs and sends one alert.
+  await db.prepare("UPDATE settings SET value = '300' WHERE key = 'alert_limit'").run();
+  const post = () => fetch(base + hookPath, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ webhook_type: "TRANSACTIONS", webhook_code: "SYNC_UPDATES_AVAILABLE", item_id: "item1" }) });
+  assert.equal((await post()).status, 200);
+  assert.equal(push.sent.length, 2);
+  assert.match(push.sent[1].body, /spent \$1,482 this month, over your \$300 limit/);
+  await post(); await call("/api/sync", { method: "POST" });
+  assert.equal(push.sent.length, 2); // not again this month
+
+  // A phone that turned alerts off is forgotten.
+  push.sendNotification = async () => { throw Object.assign(new Error("gone"), { statusCode: 410 }); };
+  await call("/api/alerts", { method: "PUT", body: JSON.stringify({ limit: 400 }) });
+  assert.equal((await call("/api/alerts")).body.phones, 0);
+});
+
+test("Fidelity under its brokerage names counts toward nothing", () => {
+  const rows = ["FID BKG SVC LLC MONEYLINE", "FMR LLC", "NATIONAL FINANCIAL SVC", "Fidelity Investments"].map((name, i) => ({
+    id: "f" + i, account_id: "chk", item_id: "i", account_type: "depository", date: "2026-12-01", name, amount: 200, category: "TRANSFER_OUT", detailed: "TRANSFER_OUT_INVESTMENT_AND_RETIREMENT_FUNDS",
+  }));
+  const kinds = classifyAllTop(rows);
+  for (const r of rows) assert.equal(kinds.get(r.id), "fidelity", r.name);
 });
